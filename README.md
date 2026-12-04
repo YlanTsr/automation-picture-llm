@@ -15,7 +15,7 @@ Il n'y a pas de serveur. La clé Gemini et le token Telegram sont saisis dans la
 3. Dans la page, colle le token puis clique sur **🔍 Trouver mon chat_id** : le champ se remplit tout seul.
 
 ### 2. Clé Gemini
-Va sur https://aistudio.google.com/apikey et clique sur *Create API key*. Le modèle par défaut est `gemini-flash-latest`, modifiable dans les réglages.
+Va sur https://aistudio.google.com/apikey et clique sur *Create API key*. Le modèle par défaut est `gemini-3.5-flash-lite` (gratuit, peu saturé). S'il est saturé, la page essaie automatiquement `gemini-flash-lite-latest` puis `gemini-3.8-flash`.
 
 ### 3. Sur l'iPhone
 1. Ouvre l'URL GitHub Pages dans **Safari** et autorise la caméra.

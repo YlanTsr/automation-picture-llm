@@ -42,7 +42,7 @@
 <details id="settings">
   <summary>Réglages</summary>
   <label>Clé API Gemini (aistudio.google.com) <input id="apiKey" type="password" autocomplete="off"></label>
-  <label>Modèle <input id="model" placeholder="gemini-flash-latest"></label>
+  <label>Modèle <input id="model" placeholder="gemini-3.5-flash-lite"></label>
   <label>Prompt <textarea id="prompt"></textarea></label>
   <label>Intervalle (minutes) <input id="interval" type="number" min="0.5" step="0.5"></label>
   <label>Token du bot Telegram <input id="tgToken" type="password" autocomplete="off"></label>
@@ -70,7 +70,9 @@ const DEFAULTS = {
   sendPhoto: false,
   skipEmpty: true,
 };
-const DEFAULT_MODEL = "gemini-flash-latest";
+const DEFAULT_MODEL = "gemini-3.5-flash-lite";
+// Modèles de secours essayés si le modèle choisi est saturé (503 / 429)
+const FALLBACK_MODELS = ["gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.8-flash"];
 const FIELDS = Object.keys(DEFAULTS);
 const $ = (id) => document.getElementById(id);
 
@@ -174,6 +176,22 @@ async function withRetry(fn) {
   try { return await fn(); }
   catch (e) { log(`Échec, nouvel essai dans 5 s… (${e.message})`); await new Promise((r) => setTimeout(r, 5000)); return fn(); }
 }
+async function askWithFallback(s, b64) {
+  const models = [s.model, ...FALLBACK_MODELS.filter((m) => m !== s.model)];
+  let lastErr;
+  for (const model of models) {
+    try {
+      const a = await withRetry(() => askGemini({ ...s, model }, b64));
+      if (model !== s.model) log(`(répondu par le modèle de secours ${model})`);
+      return a;
+    } catch (e) {
+      lastErr = e;
+      if (!/Gemini (503|429|404)/.test(e.message)) throw e;
+      log(`${model} indisponible, essai du modèle suivant…`);
+    }
+  }
+  throw lastErr;
+}
 let busy = false;
 async function cycle() {
   if (busy) return;
@@ -184,7 +202,7 @@ async function cycle() {
     await startCamera();
     const { b64, dataUrl } = capture();
     log(`Photo prise (${Math.round(b64.length * 0.75 / 1024)} Ko), envoi à ${s.model}…`);
-    const answer = await withRetry(() => askGemini(s, b64));
+    const answer = await askWithFallback(s, b64);
     log(`Réponse : ${answer.slice(0, 300)}`);
     if (s.skipEmpty && (!answer || /^rien\.?$/i.test(answer))) {
       log("Aucune question détectée, rien envoyé.");
