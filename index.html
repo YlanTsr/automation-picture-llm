@@ -46,7 +46,9 @@
   <label>Prompt <textarea id="prompt"></textarea></label>
   <label>Intervalle (minutes) <input id="interval" type="number" min="0.5" step="0.5"></label>
   <label>Token du bot Telegram <input id="tgToken" type="password" autocomplete="off"></label>
-  <label>chat_id Telegram <input id="tgChat" inputmode="numeric"></label>
+  <label>chat_id Telegram <input id="tgChat" inputmode="text"></label>
+  <div class="row"><button id="findChatBtn" class="secondary">🔍 Trouver mon chat_id</button></div>
+  <div style="font-size:.8rem;opacity:.8">Envoie d'abord un message (ex. « salut ») à ton bot dans Telegram, puis clique ici.</div>
   <label class="check"><input id="sendPhoto" type="checkbox"> Joindre la photo au message</label>
   <label class="check"><input id="skipEmpty" type="checkbox"> Ne rien envoyer si la réponse est « RIEN »</label>
   <div class="row">
@@ -237,6 +239,24 @@ $("startBtn").onclick = start;
 $("stopBtn").onclick = stop;
 $("onceBtn").onclick = () => { saveSettings(); cycle(); };
 $("saveBtn").onclick = saveSettings;
+$("findChatBtn").onclick = async () => {
+  const token = $("tgToken").value.trim();
+  if (!token) { log("Colle d'abord le token du bot."); return; }
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/getUpdates`);
+    const data = await res.json();
+    if (!data.ok) {
+      if (res.status === 401 || res.status === 404) throw new Error("token invalide (vérifie-le dans @BotFather, sans espace).");
+      throw new Error(data.description || res.status);
+    }
+    const chats = data.result.map((u) => (u.message || u.edited_message || u.channel_post || u.my_chat_member || {}).chat).filter(Boolean);
+    if (!chats.length) { log("Aucun message reçu par le bot. Envoie-lui un message dans Telegram, puis réessaie."); return; }
+    const c = chats[chats.length - 1];
+    $("tgChat").value = c.id;
+    saveSettings();
+    log(`chat_id trouvé : ${c.id} (${c.first_name || c.title || c.username || ""}) ✓`);
+  } catch (e) { log(`chat_id : ${e.message}`); }
+};
 $("testTgBtn").onclick = async () => {
   const s = readSettings();
   try { await sendTelegram({ ...s, sendPhoto: false }, "✅ Test depuis la page Photo → LLM → Telegram"); log("Test Telegram OK ✓"); }

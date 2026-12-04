@@ -11,8 +11,8 @@ Il n'y a pas de serveur. La clé Gemini et le token Telegram sont saisis dans la
 
 ### 1. Bot Telegram
 1. Dans Telegram, ouvre **@BotFather**, envoie `/newbot` et note le **token** (`123456:ABC…`).
-2. Envoie un message quelconque à ton nouveau bot.
-3. Ouvre `https://api.telegram.org/bot<TOKEN>/getUpdates` dans un navigateur. Le champ `"chat":{"id": 123456789…}` est ton **chat_id**.
+2. Envoie un message quelconque à ton nouveau bot (ouvre-le via le lien `t.me/…` donné par BotFather, puis *Démarrer*).
+3. Dans la page, colle le token puis clique sur **🔍 Trouver mon chat_id** : le champ se remplit tout seul.
 
 ### 2. Clé Gemini
 Va sur https://aistudio.google.com/apikey et clique sur *Create API key*. Le modèle par défaut est `gemini-flash-latest`, modifiable dans les réglages.
