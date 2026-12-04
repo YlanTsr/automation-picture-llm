@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Photo → Gemini → Telegram</title>
+<style>
+  :root { color-scheme: light dark; --accent: #2f6fed; }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, system-ui, sans-serif; margin: 0; padding: 12px; max-width: 640px; margin-inline: auto; }
+  h1 { font-size: 1.1rem; margin: 4px 0 12px; }
+  video { width: 100%; border-radius: 10px; background: #000; aspect-ratio: 4/3; object-fit: cover; }
+  details { margin: 10px 0; border: 1px solid #8884; border-radius: 10px; padding: 8px 12px; }
+  summary { font-weight: 600; cursor: pointer; }
+  label { display: block; font-size: .85rem; margin-top: 8px; }
+  input, select, textarea { width: 100%; font-size: 16px; padding: 8px; border-radius: 8px; border: 1px solid #8886; background: transparent; color: inherit; }
+  textarea { min-height: 70px; }
+  .row { display: flex; gap: 8px; margin: 10px 0; }
+  button { flex: 1; font-size: 1rem; padding: 12px; border-radius: 10px; border: 0; background: var(--accent); color: #fff; font-weight: 600; }
+  button.secondary { background: #8884; color: inherit; }
+  button:disabled { opacity: .5; }
+  #status { font-size: .9rem; margin: 6px 0; }
+  #log { font-family: ui-monospace, monospace; font-size: .75rem; white-space: pre-wrap; max-height: 40vh; overflow: auto; border: 1px solid #8884; border-radius: 10px; padding: 8px; }
+  .check { display: flex; align-items: center; gap: 8px; }
+  .check input { width: auto; }
+</style>
+</head>
+<body>
+<h1>📷 Photo → Gemini → Telegram</h1>
+
+<video id="video" autoplay playsinline muted></video>
+<canvas id="canvas" hidden></canvas>
+
+<div id="status">Arrêté.</div>
+<div class="row">
+  <button id="startBtn">▶︎ Démarrer</button>
+  <button id="stopBtn" class="secondary" disabled>■ Arrêter</button>
+  <button id="onceBtn" class="secondary">📸 Une fois</button>
+</div>
+
+<details id="settings">
+  <summary>Réglages</summary>
+  <label>Clé API Gemini (aistudio.google.com) <input id="apiKey" type="password" autocomplete="off"></label>
+  <label>Modèle <input id="model" placeholder="gemini-flash-latest"></label>
+  <label>Prompt <textarea id="prompt"></textarea></label>
+  <label>Intervalle (minutes) <input id="interval" type="number" min="0.5" step="0.5"></label>
+  <label>Token du bot Telegram <input id="tgToken" type="password" autocomplete="off"></label>
+  <label>chat_id Telegram <input id="tgChat" inputmode="numeric"></label>
+  <label class="check"><input id="sendPhoto" type="checkbox"> Joindre la photo au message</label>
+  <label class="check"><input id="skipEmpty" type="checkbox"> Ne rien envoyer si la réponse est « RIEN »</label>
+  <div class="row">
+    <button id="saveBtn">Enregistrer</button>
+    <button id="testTgBtn" class="secondary">Tester Telegram</button>
+  </div>
+</details>
+
+<div id="log"></div>
+
+<script>
+const DEFAULTS = {
+  apiKey: "",
+  model: "",
+  prompt: "Réponds à la question visible sur cette photo. Réponse courte et directe. S'il n'y a aucune question lisible, réponds exactement : RIEN",
+  interval: 5,
+  tgToken: "",
+  tgChat: "",
+  sendPhoto: false,
+  skipEmpty: true,
+};
+const DEFAULT_MODEL = "gemini-flash-latest";
+const FIELDS = Object.keys(DEFAULTS);
+const $ = (id) => document.getElementById(id);
+
+// ---------- Réglages (localStorage, jamais dans le code) ----------
+function loadSettings() {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem("plt-settings") || "{}"); } catch {}
+  const s = { ...DEFAULTS, ...saved };
+  for (const k of FIELDS) {
+    const el = $(k);
+    if (el.type === "checkbox") el.checked = !!s[k]; else el.value = s[k];
+  }
+  if (!s.apiKey || !s.tgToken || !s.tgChat) $("settings").open = true;
+}
+function readSettings() {
+  const s = {};
+  for (const k of FIELDS) {
+    const el = $(k);
+    s[k] = el.type === "checkbox" ? el.checked : el.value.trim();
+  }
+  s.interval = Math.max(0.5, parseFloat(s.interval) || DEFAULTS.interval);
+  s.model = s.model || DEFAULT_MODEL;
+  return s;
+}
+function saveSettings() {
+  localStorage.setItem("plt-settings", JSON.stringify(readSettings()));
+  log("Réglages enregistrés.");
+}
+
+// ---------- Journal ----------
+function log(msg) {
+  const t = new Date().toLocaleTimeString("fr-FR");
+  const el = $("log");
+  el.textContent = `[${t}] ${msg}\n` + el.textContent.slice(0, 20000);
+}
+function setStatus(msg) { $("status").textContent = msg; }
+
+// ---------- Caméra ----------
+let stream = null;
+async function startCamera() {
+  if (stream) return;
+  stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1440 } },
+    audio: false,
+  });
+  $("video").srcObject = stream;
+  await new Promise((r) => ($("video").onloadedmetadata = r));
+}
+function capture(maxSide = 1024) {
+  const v = $("video"), c = $("canvas");
+  const scale = Math.min(1, maxSide / Math.max(v.videoWidth, v.videoHeight));
+  c.width = Math.round(v.videoWidth * scale);
+  c.height = Math.round(v.videoHeight * scale);
+  c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+  const dataUrl = c.toDataURL("image/jpeg", 0.85);
+  return { b64: dataUrl.split(",")[1], dataUrl };
+}
+
+// ---------- LLM ----------
+async function askGemini(s, b64) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(s.model)}:generateContent`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": s.apiKey },
+    body: JSON.stringify({
+      contents: [{ parts: [{ inline_data: { mime_type: "image/jpeg", data: b64 } }, { text: s.prompt }] }],
+    }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(`Gemini ${res.status}: ${data.error?.message || JSON.stringify(data)}`);
+  return (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("").trim();
+}
+
+// ---------- Telegram ----------
+async function tgCall(s, method, body) {
+  const res = await fetch(`https://api.telegram.org/bot${s.tgToken}/${method}`, { method: "POST", body });
+  const data = await res.json();
+  if (!data.ok) throw new Error(`Telegram: ${data.description || res.status}`);
+  return data;
+}
+async function sendTelegram(s, text, dataUrl) {
+  text = text.slice(0, 4000) || "(réponse vide)";
+  if (s.sendPhoto && dataUrl) {
+    const blob = await (await fetch(dataUrl)).blob();
+    const fd = new FormData();
+    fd.append("chat_id", s.tgChat);
+    fd.append("photo", blob, "photo.jpg");
+    fd.append("caption", text.slice(0, 1000));
+    await tgCall(s, "sendPhoto", fd);
+    if (text.length > 1000) await sendTelegram({ ...s, sendPhoto: false }, text);
+  } else {
+    const fd = new FormData();
+    fd.append("chat_id", s.tgChat);
+    fd.append("text", text);
+    await tgCall(s, "sendMessage", fd);
+  }
+}
+
+// ---------- Cycle ----------
+async function withRetry(fn) {
+  try { return await fn(); }
+  catch (e) { log(`Échec, nouvel essai dans 5 s… (${e.message})`); await new Promise((r) => setTimeout(r, 5000)); return fn(); }
+}
+let busy = false;
+async function cycle() {
+  if (busy) return;
+  busy = true;
+  const s = readSettings();
+  try {
+    if (!s.apiKey || !s.tgToken || !s.tgChat) throw new Error("Réglages incomplets (clé API, token, chat_id).");
+    await startCamera();
+    const { b64, dataUrl } = capture();
+    log(`Photo prise (${Math.round(b64.length * 0.75 / 1024)} Ko), envoi à ${s.model}…`);
+    const answer = await withRetry(() => askGemini(s, b64));
+    log(`Réponse : ${answer.slice(0, 300)}`);
+    if (s.skipEmpty && (!answer || /^rien\.?$/i.test(answer))) {
+      log("Aucune question détectée, rien envoyé.");
+    } else {
+      await withRetry(() => sendTelegram(s, answer, dataUrl));
+      log("Envoyé sur Telegram ✓");
+    }
+  } catch (e) {
+    log(`ERREUR : ${e.message}`);
+  } finally {
+    busy = false;
+  }
+}
+
+// ---------- Boucle + anti-veille ----------
+let timer = null, nextAt = 0, tick = null, wakeLock = null;
+async function keepAwake() {
+  try {
+    if ("wakeLock" in navigator && document.visibilityState === "visible") {
+      wakeLock = await navigator.wakeLock.request("screen");
+    }
+  } catch (e) { log(`Wake Lock indisponible : ${e.message}`); }
+}
+document.addEventListener("visibilitychange", () => { if (timer && document.visibilityState === "visible") keepAwake(); });
+
+async function start() {
+  saveSettings();
+  const s = readSettings();
+  try { await startCamera(); } catch (e) { log(`Caméra refusée : ${e.message}`); return; }
+  await keepAwake();
+  $("startBtn").disabled = true; $("stopBtn").disabled = false;
+  $("settings").open = false;
+  const ms = s.interval * 60000;
+  const run = () => { nextAt = Date.now() + ms; cycle(); };
+  run();
+  timer = setInterval(run, ms);
+  tick = setInterval(() => {
+    const left = Math.max(0, Math.round((nextAt - Date.now()) / 1000));
+    setStatus(`En marche : toutes les ${s.interval} min. Prochaine photo dans ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`);
+  }, 1000);
+  log(`Boucle démarrée (${s.interval} min).`);
+}
+function stop() {
+  clearInterval(timer); clearInterval(tick); timer = null;
+  wakeLock?.release().catch(() => {}); wakeLock = null;
+  $("startBtn").disabled = false; $("stopBtn").disabled = true;
+  setStatus("Arrêté.");
+  log("Boucle arrêtée.");
+}
+
+$("startBtn").onclick = start;
+$("stopBtn").onclick = stop;
+$("onceBtn").onclick = () => { saveSettings(); cycle(); };
+$("saveBtn").onclick = saveSettings;
+$("testTgBtn").onclick = async () => {
+  const s = readSettings();
+  try { await sendTelegram({ ...s, sendPhoto: false }, "✅ Test depuis la page Photo → LLM → Telegram"); log("Test Telegram OK ✓"); }
+  catch (e) { log(`Test Telegram : ${e.message}`); }
+};
+
+loadSettings();
+startCamera().catch(() => log("Autorise la caméra (bouton Démarrer ou Une fois)."));
+</script>
+</body>
+</html>
